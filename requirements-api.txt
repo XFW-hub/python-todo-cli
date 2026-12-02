@@ -4,3 +4,7 @@ SQLAlchemy>=2.0,<3.0
 alembic>=1.13,<2
 psycopg[binary]>=3.2,<4
 redis>=5.2,<7
+PyJWT
+python-dotenv
+pwdlib[argon2]
+python-multipart

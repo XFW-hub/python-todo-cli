@@ -1,4 +1,3 @@
-
 import json
 import logging
 import os
@@ -10,9 +9,11 @@ from redis.exceptions import RedisError
 logger = logging.getLogger(__name__)
 
 
-class TaskCache:
+def get_tasks_key(user_id: int) -> str:
+    return f"todo:v2:user:{user_id}:tasks"
 
-    TASKS_KEY = "todo:v1:tasks"
+
+class TaskCache:
 
     def __init__(self, url=None, ttl=60):
         self.ttl = ttl
@@ -26,13 +27,13 @@ class TaskCache:
                 socket_timeout=1,
             )
 
-    def get_tasks(self):
+    def get_tasks(self, user_id: int):
         if self.client is None:
             return None
 
         try:
             value = self.client.get(
-                self.TASKS_KEY
+                get_tasks_key(user_id)
             )
 
             if value is None:
@@ -47,13 +48,13 @@ class TaskCache:
             )
             return None
 
-    def set_tasks(self, tasks):
+    def set_tasks(self, user_id: int, tasks):
         if self.client is None:
             return
 
         try:
             self.client.set(
-                self.TASKS_KEY,
+                get_tasks_key(user_id),
                 json.dumps(
                     tasks,
                     ensure_ascii=False,
@@ -67,13 +68,13 @@ class TaskCache:
                 exc_info=True,
             )
 
-    def invalidate(self):
+    def invalidate(self, user_id: int):
         if self.client is None:
             return
 
         try:
             self.client.delete(
-                self.TASKS_KEY
+                get_tasks_key(user_id)
             )
 
         except RedisError:

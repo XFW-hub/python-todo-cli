@@ -563,3 +563,95 @@ docker compose start redis
 The cache provides best-effort consistency through invalidation and TTL. Strong consistency, distributed cache rebuilding locks, and production Redis high availability are not implemented.
 
 Redis is used only for rebuildable cache data and does not replace PostgreSQL persistence or backups.
+
+## User Authentication and Authorization
+
+The application supports multi-user authentication and task ownership isolation.
+
+### Features
+
+- User registration and login
+- Secure password hashing with Argon2id
+- JWT-based authentication
+- Token expiration and signature verification
+- FastAPI dependency injection for authentication
+- User-level task ownership and access control
+- User-specific Redis caching
+- Automated authentication and authorization tests
+
+### Authentication API
+
+| Method | Endpoint | Description | Authentication |
+|---|---|---|---|
+| POST | /auth/register | Register a new user | No |
+| POST | /auth/login | Obtain an access token | No |
+| GET | /auth/me | Get current user information | Yes |
+| GET | /tasks | List current user's tasks | Yes |
+| POST | /tasks | Create a task | Yes |
+| PUT | /tasks/{id} | Update an owned task | Yes |
+| DELETE | /tasks/{id} | Delete an owned task | Yes |
+
+### Configuration
+
+Configure the following environment variables in `.env`:
+
+```env
+JWT_SECRET_KEY=your-generated-secret
+JWT_ALGORITHM=HS256
+ACCESS_TOKEN_EXPIRE_MINUTES=30
+```
+
+Generate a secure random secret:
+
+```bash
+openssl rand -hex 32
+```
+
+Never commit real secrets to version control.
+
+### Register a User
+
+```bash
+curl -X POST http://localhost:8000/auth/register \
+  -H "Content-Type: application/json" \
+  -d '{
+    "username": "tom",
+    "email": "tom@example.com",
+    "password": "example-password"
+  }'
+```
+
+### Login
+
+```bash
+curl -X POST http://localhost:8000/auth/login \
+  -H "Content-Type: application/x-www-form-urlencoded" \
+  -d "username=tom&password=example-password"
+```
+
+### Access Protected Endpoints
+
+```bash
+curl http://localhost:8000/tasks \
+  -H "Authorization: Bearer YOUR_ACCESS_TOKEN"
+```
+
+### Data Isolation
+
+Each task belongs to a specific user through the `user_id` foreign key.
+
+Users can only read, create, update, and delete their own tasks. Authentication is required before accessing protected resources.
+
+Redis cache keys are scoped to individual users:
+
+```text
+todo:v2:user:{user_id}:tasks
+```
+
+Cache invalidation is performed after successful database writes.
+
+### Security Limitations
+
+The current implementation uses short-lived JWT access tokens. Refresh tokens, token revocation, login rate limiting, and password recovery are outside the current scope.
+
+HTTPS should be enabled before public deployment.

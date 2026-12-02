@@ -1,11 +1,12 @@
 
 import os
-from datetime import datetime
+from datetime import datetime,timezone
 from pathlib import Path
-
+from fastapi import Request
 from sqlalchemy import (
     Boolean,
     DateTime,
+    String,
     create_engine,
     text,
 )
@@ -16,6 +17,7 @@ from sqlalchemy.orm import (
     mapped_column,
     sessionmaker,
 )
+from sqlalchemy import ForeignKey
 
 
 class Base(DeclarativeBase):
@@ -47,6 +49,11 @@ class Task(Base):
         DateTime,
         nullable=False,
         server_default=text("CURRENT_TIMESTAMP"),
+    )
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id"),
+        nullable=False,
+        index=True,
     )
 
 
@@ -119,3 +126,47 @@ def create_database(db_path=None):
 
     return engine, session_factory
 
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(
+        primary_key=True,
+        autoincrement=True,
+    )
+
+    username: Mapped[str] = mapped_column(
+        String(50),
+        unique=True,
+        nullable=False,
+        index=True,
+    )
+
+    email: Mapped[str] = mapped_column(
+        String(255),
+        unique=True,
+        nullable=False,
+        index=True,
+    )
+
+    hashed_password: Mapped[str] = mapped_column(
+        String(255),
+        nullable=False,
+    )
+
+    is_active: Mapped[bool] = mapped_column(
+        Boolean,
+        default=True,
+        nullable=False,
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+def get_db(request: Request):
+    SessionLocal = request.app.state.SessionLocal
+
+    with SessionLocal() as session:
+        yield session

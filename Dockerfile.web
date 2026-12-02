@@ -8,7 +8,10 @@ COPY requirements-api.txt ./
 RUN python -m pip install --no-cache-dir \
     -r requirements-api.txt
 
-COPY api.py database.py cache.py ./
+COPY api.py database.py cache.py security.py dependencies.py ./
+
+COPY schemas ./schemas
+COPY routers ./routers
 COPY alembic.ini ./
 COPY alembic ./alembic
 
