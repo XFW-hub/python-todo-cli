@@ -1,4 +1,3 @@
-
 name: Python CI
 
 on:
@@ -9,6 +8,12 @@ on:
 
 permissions:
   contents: read
+
+# CI 专用 JWT 配置
+env:
+  JWT_SECRET_KEY: "ci-only-jwt-secret-key-not-for-production-2026"
+  JWT_ALGORITHM: "HS256"
+  ACCESS_TOKEN_EXPIRE_MINUTES: "30"
 
 jobs:
   test:
@@ -25,16 +30,18 @@ jobs:
 
       - name: Install dependencies
         run: |
-          python -m pip install -r requirements-dev.txt
+          python -m pip install \
+            -r requirements-dev.txt \
+            -r requirements-api.txt
 
       - name: Run tests
         run: |
           python -m pytest -v
-      
+
       - name: Build Docker image
         run: |
           docker build -t python-todo-cli:ci .
-      
+
       - name: Build FastAPI Docker image
         run: |
           docker build \
@@ -44,7 +51,11 @@ jobs:
       - name: Smoke test FastAPI container
         run: |
           docker run -d --name todo-api-ci \
-            -p 127.0.0.1:8000:8000 python-todo-api:ci
+            -e JWT_SECRET_KEY \
+            -e JWT_ALGORITHM \
+            -e ACCESS_TOKEN_EXPIRE_MINUTES \
+            -p 127.0.0.1:8000:8000 \
+            python-todo-api:ci
 
           for i in $(seq 1 20); do
             if curl --fail --silent \
@@ -58,15 +69,20 @@ jobs:
           docker logs todo-api-ci
           docker rm -f todo-api-ci
           exit 1
-      
+
       - name: Check database migrations
         run: |
           TODO_DB_PATH=ci-check.db alembic upgrade head
           TODO_DB_PATH=ci-check.db alembic check
 
-  
+
   postgres-integration:
     runs-on: ubuntu-latest
+
+    env:
+      POSTGRES_USER: todo_user
+      POSTGRES_DB: todo_db
+      POSTGRES_PASSWORD: ci_local_only_password_2026
 
     steps:
       - name: Checkout repository
@@ -74,10 +90,6 @@ jobs:
 
       - name: Start PostgreSQL and API
         run: |
-          export POSTGRES_USER=todo_user
-          export POSTGRES_DB=todo_db
-          export POSTGRES_PASSWORD=ci_local_only_password_2026
-
           docker compose up -d --build
 
           for i in $(seq 1 30); do
@@ -92,24 +104,86 @@ jobs:
           docker compose logs
           exit 1
 
-      - name: Verify PostgreSQL CRUD
+      - name: Verify PostgreSQL authenticated CRUD
         run: |
+          # 1. 注册用户
           curl --fail --silent --show-error \
-            -X POST http://127.0.0.1:8000/tasks \
+            -X POST http://127.0.0.1:8000/auth/register \
             -H "Content-Type: application/json" \
-            -d '{"title":"CI PostgreSQL test"}'
+            -d '{
+              "username": "ci_user",
+              "email": "ci@example.com",
+              "password": "ci_test_password_2026"
+            }'
 
           echo
 
+          # 2. 登录并获取 JWT
+          TOKEN=$(curl --fail --silent --show-error \
+            -X POST http://127.0.0.1:8000/auth/login \
+            -H "Content-Type: application/x-www-form-urlencoded" \
+            -d "username=ci_user&password=ci_test_password_2026" \
+            | jq -er '.access_token')
+
+          echo "::add-mask::$TOKEN"
+
+          # 3. 验证当前用户身份
           curl --fail --silent --show-error \
-            http://127.0.0.1:8000/tasks
+            http://127.0.0.1:8000/auth/me \
+            -H "Authorization: Bearer $TOKEN" \
+            | jq -e '.username == "ci_user"'
+
+          # 4. 创建任务
+          TASK_ID=$(curl --fail --silent --show-error \
+            -X POST http://127.0.0.1:8000/tasks \
+            -H "Content-Type: application/json" \
+            -H "Authorization: Bearer $TOKEN" \
+            -d '{"title":"CI PostgreSQL test"}' \
+            | jq -er '.id')
+
+          # 5. 查询任务
+          curl --fail --silent --show-error \
+            http://127.0.0.1:8000/tasks \
+            -H "Authorization: Bearer $TOKEN" \
+            | jq -e 'length == 1 and .[0].title == "CI PostgreSQL test"'
+
+          # 6. 修改任务
+          curl --fail --silent --show-error \
+            -X PUT "http://127.0.0.1:8000/tasks/$TASK_ID" \
+            -H "Content-Type: application/json" \
+            -H "Authorization: Bearer $TOKEN" \
+            -d '{"title":"Updated CI task"}' \
+            | jq -e '.title == "Updated CI task"'
+
+          # 7. 标记任务完成
+          curl --fail --silent --show-error \
+            -X PATCH "http://127.0.0.1:8000/tasks/$TASK_ID/complete" \
+            -H "Authorization: Bearer $TOKEN" \
+            | jq -e '.completed == true'
+
+          # 8. 删除任务
+          curl --fail --silent --show-error \
+            -X DELETE "http://127.0.0.1:8000/tasks/$TASK_ID" \
+            -H "Authorization: Bearer $TOKEN"
+
+          echo
+
+          # 9. 验证删除结果
+          curl --fail --silent --show-error \
+            http://127.0.0.1:8000/tasks \
+            -H "Authorization: Bearer $TOKEN" \
+            | jq -e 'length == 0'
+
+          # 10. 验证未登录用户无法访问任务
+          STATUS=$(curl --silent --show-error \
+            -o /dev/null \
+            -w "%{http_code}" \
+            http://127.0.0.1:8000/tasks)
+
+          test "$STATUS" = "401"
 
       - name: Clean up containers
         if: always()
-        env:
-          POSTGRES_USER: todo_user
-          POSTGRES_DB: todo_db
-          POSTGRES_PASSWORD: ci_local_only_password_2026
         run: |
           docker compose logs || true
           docker compose down -v || true
@@ -130,13 +204,14 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install \
-            -r requirements-dev.txt
+            -r requirements-dev.txt \
+            -r requirements-api.txt
 
       - name: Start PostgreSQL test database
         run: |
           docker compose \
             -f compose.test.yaml \
-            up -d --wait
+            up -d --wait db-test
 
       - name: Run PostgreSQL integration tests
         env:
@@ -148,11 +223,12 @@ jobs:
         if: always()
         run: |
           docker compose \
-            -f compose.test.yaml logs
+            -f compose.test.yaml logs || true
 
           docker compose \
             -f compose.test.yaml down
-  
+
+
   redis-pytest:
     runs-on: ubuntu-latest
 
@@ -187,8 +263,7 @@ jobs:
         if: always()
         run: |
           docker compose \
-            -f compose.test.yaml logs
+            -f compose.test.yaml logs || true
 
           docker compose \
             -f compose.test.yaml down
-
